@@ -36,7 +36,7 @@ install_binary() {
 
 install_semgrep() {
   # Every wheel, including transitive dependencies, is pinned by hash.
-  python3 -m venv "$home/venv"
+  python3 -m venv --clear "$home/venv"
   "$home/venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary :all: \
     --require-hashes --cache-dir "$home/cache/pip" -r "$here/requirements.txt"
   ln -sf "$home/venv/bin/semgrep" "$home/bin/semgrep"
