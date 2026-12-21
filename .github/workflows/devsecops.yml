@@ -11,7 +11,7 @@ on:
     branches: [main]
   schedule:
     - cron: "17 3 * * *" # Finds vulnerabilities disclosed after the code was merged.
-  workflow_dispatch:
+  workflow_dispatch: # Both scans on any branch, without opening a pull request.
 
 permissions: {}
 
@@ -23,7 +23,7 @@ concurrency:
 jobs:
   quick-checks:
     name: quick-checks
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -39,7 +39,7 @@ jobs:
           key: devsecops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.devsecops/tools.lock', '.devsecops/requirements.txt') }}
       - run: .devsecops/run.sh fast
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
 
   security-gate:
     # Drafts only get the quick checks. The name changes with them, so the required
