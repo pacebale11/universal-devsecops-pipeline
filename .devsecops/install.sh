@@ -20,7 +20,7 @@ install_binary() {
   file="$downloads/$name-$version-$arch"
   # A restored CI cache is not trusted: the checksum is verified on every run.
   if ! echo "$sha  $file" | sha256sum --check --status 2>/dev/null; then
-    curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 -o "$file.part" "$url"
+    curl --fail --silent --show-error --location --proto '=https' --retry 4 --retry-all-errors --speed-limit 300000 --speed-time 8 -o "$file.part" "$url"
     echo "$sha  $file.part" | sha256sum --check --status || {
       rm -f "$file.part"
       echo "CHECKSUM MISMATCH for $name $version. Refusing to run it." >&2

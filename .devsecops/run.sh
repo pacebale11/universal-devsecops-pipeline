@@ -24,7 +24,9 @@ gate=(python3 "$here/gate.py")
 policy() { "${gate[@]}" policy "$1"; }
 
 # ---------------------------------------------------------------- scanners
+# Each task installs its own tool, so no scanner waits for another one's download.
 task_secrets() {
+  "$here/install.sh" gitleaks
   # gitleaks:allow comments and .gitleaksignore are disabled on purpose:
   # exceptions.toml is the only way to accept a finding, and it expires.
   local common=(--config "$reports/tmp/gitleaks.toml" --redact=100 --no-banner --log-level warn --exit-code 0
@@ -40,6 +42,7 @@ task_secrets() {
 }
 
 task_sast() {
+  "$here/install.sh" semgrep
   local pack path packs key=scan.semgrep_full
   local args=(scan --metrics=off --disable-nosem --quiet --sarif --output "$reports/sarif/sast.sarif"
     --config "$here/rules")
@@ -74,6 +77,7 @@ task_trivy() {
 }
 
 task_image() {
+  "$here/install.sh" syft
   local tar="${IMAGE_TAR:-}"
   if [[ -z "$tar" ]]; then
     tar="$reports/image.tar"
@@ -81,11 +85,13 @@ task_image() {
     docker save --output "$tar" devsecops-scan:local
   fi
   syft scan "docker-archive:$tar" --quiet --output "spdx-json=$reports/sbom.spdx.json"
+  until [[ -e "$reports/status/trivy_db" ]]; do sleep 0.2; done
   trivy image --quiet --input "$tar" --scanners vuln --skip-db-update --ignorefile "" \
     --format sarif --output "$reports/sarif/image.sarif"
 }
 
 task_trivy_db() {
+  "$here/install.sh" trivy
   # The vulnerability database is fetched once, before the scans that share it.
   trivy image --quiet --download-db-only
 }
@@ -118,14 +124,10 @@ if [[ -n "$BASE_SHA" ]]; then
     > "$reports/tmp/policy-changes.txt"
 fi
 
-tools=(gitleaks trivy semgrep)
 expected=secrets,sast,trivy
 if [[ "$mode" != fast && -n "$(policy image.dockerfile)" ]]; then
-  tools+=(syft)
   expected+=,image
 fi
-timeout 300 "$here/install.sh" "${tools[@]}"
-echo "ok $((SECONDS - started))" > "$reports/status/install"
 
 # A scanner that hangs must not hold up the pull request: it is stopped and counts as failed.
 if [[ "$mode" == fast ]]; then limit=180; else limit=900; fi
@@ -141,9 +143,9 @@ run_task() { # A scanner that crashes is recorded as an error, and the gate fail
 
 run_task secrets &
 run_task sast &
+[[ "$expected" != *image* ]] || run_task image &
 run_task trivy_db
 run_task trivy &
-[[ "$expected" != *image* ]] || run_task image &
 wait
 
 result=0
