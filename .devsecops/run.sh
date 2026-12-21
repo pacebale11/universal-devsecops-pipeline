@@ -9,7 +9,7 @@
 #
 # BASE_SHA   commit or ref to compare with. When set, only NEW code findings block.
 # IMAGE_TAR  scan this `docker save` archive instead of building the image here.
-# shellcheck disable=SC2329 # The task_ functions are called by name.
+# shellcheck disable=SC2317,SC2329 # The task_ functions are called by name.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export DEVSECOPS_HOME="${DEVSECOPS_HOME:-$HOME/.devsecops}"

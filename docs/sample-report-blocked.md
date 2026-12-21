@@ -1,6 +1,6 @@
 ## Security gate: BLOCKED: 19 findings to fix
 
-`fast` scan, 6 seconds. Compared with `a586594f7393`: code findings that were already there do not block.
+`fast` scan, 13 seconds. Compared with `9d917a7316ea`: code findings that were already there do not block.
 
 | Check | Blocking | Reported only | Already there | Accepted |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ A leaked secret must be **revoked**, not only deleted: it stays in the git histo
 
 | Severity | Check | Where | Finding |
 |---|---|---|---|
-| medium | Dependencies | .devsecops/requirements.txt:782 | wcmatch 8.5.2, fixed in 11.2 (CVE-2026-132276) |
+| medium | Dependencies | .devsecops/requirements.txt:1018 | wcmatch 8.5.2, fixed in 11.2 (CVE-2026-132276) |
 | medium | Dependencies | app/requirements.txt:2 | Werkzeug 2.2.2, fixed in 3.0.1, 2.3.8 (CVE-2023-46136) |
 | medium | Dependencies | app/requirements.txt:2 | Werkzeug 2.2.2, fixed in 3.0.6 (CVE-2024-49766) |
 | medium | Dependencies | app/requirements.txt:2 | Werkzeug 2.2.2, fixed in 3.1.4 (CVE-2025-66221) |
