@@ -124,12 +124,18 @@ if [[ "$mode" != fast && -n "$(policy image.dockerfile)" ]]; then
   tools+=(syft)
   expected+=,image
 fi
-"$here/install.sh" "${tools[@]}"
+timeout 300 "$here/install.sh" "${tools[@]}"
+echo "ok $((SECONDS - started))" > "$reports/status/install"
+
+# A scanner that hangs must not hold up the pull request: it is stopped and counts as failed.
+if [[ "$mode" == fast ]]; then limit=180; else limit=900; fi
+limit="${SCAN_TIMEOUT:-$limit}"
 
 run_task() { # A scanner that crashes is recorded as an error, and the gate fails closed.
   local begin=$SECONDS state=ok
-  bash "$here/run.sh" _task "$1" > "$reports/logs/$1.log" 2>&1 || state=error
+  timeout "$limit" bash "$here/run.sh" _task "$1" > "$reports/logs/$1.log" 2>&1 || state=error
   echo "$state $((SECONDS - begin))" > "$reports/status/$1"
+  echo "$1: $state after $((SECONDS - begin)) seconds"
   [[ "$state" == ok ]] || { echo "--- $1 failed ---"; tail -n 30 "$reports/logs/$1.log"; }
 }
 

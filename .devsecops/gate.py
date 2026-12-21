@@ -183,6 +183,8 @@ def render(findings: list[dict], errors: list[str], notes: list[str], args, cate
     lines = [f"## Security gate: {verdict}", "", f"`{args.mode}` scan, {args.seconds} seconds. " + (
         f"Compared with `{args.base[:12]}`: code findings that were already there do not block."
         if args.base else "Every finding counts, new or not."), ""]
+    if args.timings:
+        lines += [f"Time per step, in seconds and mostly in parallel: {args.timings}.", ""]
     lines += [f"- **Error:** {md(error)}" for error in errors] + [f"- **Note:** {md(note)}" for note in notes]
     lines += [*([""] if errors or notes else []), "| Check | Blocking | Reported only | Already there | Accepted |", "|---|---|---|---|---|"]
     for category in categories:
@@ -207,6 +209,8 @@ def evaluate(args) -> int:
     policy = load_toml("policy.toml")
     reports = pathlib.Path(args.reports)
     findings, base, errors, notes, categories = [], [], [], [], []
+    args.timings = ", ".join(
+        f"{path.name} {path.read_text().split()[-1]}" for path in sorted((reports / "status").glob("*")))
 
     for scanner in args.expect.split(","):
         categories += ["dependencies", "iac"] if scanner == "trivy" else [scanner]

@@ -7,7 +7,7 @@ updates:
     groups:
       actions: {patterns: ["*"]}
   - package-ecosystem: pip
-    directories: [/.devsecops, /demo/fixed-app]
+    directory: /demo/fixed-app # The scanners are updated by hand, see docs/security-design.md.
     schedule: {interval: weekly}
     cooldown: {default-days: 14}
   - package-ecosystem: docker
