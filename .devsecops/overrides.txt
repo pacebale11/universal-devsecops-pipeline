@@ -1,0 +1,2 @@
+# Semgrep's MCP server is not used here, so its packages are left out.
+mcp ; python_version < "3"

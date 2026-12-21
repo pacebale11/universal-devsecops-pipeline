@@ -1,0 +1,39 @@
+# One policy for GitHub Actions, GitLab CI/CD, Bitbucket Pipelines and local runs.
+# Protect this folder with CODEOWNERS: changing it changes what can be merged.
+
+[scan]
+# Paths no scanner looks at. The demo is deliberately vulnerable and is tested by demo/prove.sh.
+exclude = ["demo/vulnerable-app"]
+
+# Semgrep registry packs, used on top of the rules in .devsecops/rules.
+semgrep_fast = ["p/default"]
+semgrep_full = ["p/default", "p/security-audit", "p/owasp-top-ten"]
+
+[image]
+# Leave dockerfile empty if the project does not build a container.
+dockerfile = "demo/fixed-app/Dockerfile"
+context = "demo/fixed-app"
+
+# What blocks a merge. Severities: low, medium, high, critical.
+# Anything below block_at is reported but never blocks.
+# fixable_only: a vulnerability without a released fix is reported, not blocking.
+[gate.secrets]
+block_at = "low"
+
+[gate.sast]
+block_at = "high"
+
+[gate.dependencies]
+block_at = "high"
+fixable_only = true
+
+[gate.iac]
+block_at = "high"
+
+[gate.image]
+block_at = "high"
+fixable_only = true
+
+[exceptions]
+# An exception may not be granted for longer than this.
+max_days = 90

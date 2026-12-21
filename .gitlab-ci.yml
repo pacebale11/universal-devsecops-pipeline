@@ -1,0 +1,138 @@
+# Universal DevSecOps pipeline for GitLab CI/CD. The scans live in .devsecops/run.sh.
+#
+# Turn on Settings > Merge requests > "Pipelines must succeed".
+# Nightly scan: add a schedule for main under Build > Pipeline schedules.
+stages: [check, gate, publish]
+
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+variables:
+  GIT_DEPTH: "0"
+  DEVSECOPS_HOME: $CI_PROJECT_DIR/.devsecops-home
+
+.scan:
+  image: python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f
+  interruptible: true
+  cache:
+    key:
+      files: [.devsecops/tools.lock, .devsecops/requirements.txt]
+    paths: [.devsecops-home/cache/] # Checksums are verified again after a restore.
+  variables:
+    BASE_SHA: $CI_MERGE_REQUEST_DIFF_BASE_SHA
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [devsecops-reports/]
+    exclude: [devsecops-reports/image.tar]
+    reports:
+      codequality: devsecops-reports/gl-code-quality-report.json
+
+quick-checks:
+  extends: .scan
+  stage: check
+  needs: []
+  script: .devsecops/run.sh fast
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+build-image:
+  # Runs next to the quick checks, so the gate does not have to wait for the build.
+  stage: check
+  needs: []
+  image: docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+  interruptible: true
+  services:
+    - name: docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - |
+      dockerfile="$(sed -n 's/^dockerfile = "\(.*\)"/\1/p' .devsecops/policy.toml)"
+      context="$(sed -n 's/^context = "\(.*\)"/\1/p' .devsecops/policy.toml)"
+      [ -n "$dockerfile" ] || { echo "No image to build"; exit 0; }
+      until docker info > /dev/null 2>&1; do sleep 1; done
+      docker build --file "$dockerfile" --tag devsecops-scan:local "$context"
+      docker save --output image.tar devsecops-scan:local
+  timeout: 20 minutes
+  artifacts:
+    expire_in: 1 day
+    paths: [image.tar]
+
+security-gate:
+  extends: .scan
+  stage: gate
+  needs: [build-image]
+  variables:
+    IMAGE_TAR: $CI_PROJECT_DIR/image.tar
+    MODE: full
+  script: .devsecops/run.sh "$MODE"
+  rules:
+    # On a draft this waits for a click. A manual job that may not fail keeps the
+    # pipeline "blocked", so the merge request cannot be merged without the full scan.
+    - if: $CI_MERGE_REQUEST_DRAFT == "true"
+      when: manual
+      allow_failure: false
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      variables:
+        MODE: nightly
+    - when: on_success
+
+defectdojo:
+  # Off unless DEFECTDOJO_URL is set. Never affects the gate.
+  stage: publish
+  image: python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f
+  needs: [security-gate]
+  allow_failure: true
+  script: .devsecops/defectdojo.sh "$CI_PROJECT_PATH" "$CI_COMMIT_BRANCH"
+  rules:
+    - if: $DEFECTDOJO_URL && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always
+
+publish-image:
+  # Off unless the CI/CD variable PUBLISH_IMAGE is "true".
+  stage: publish
+  image: docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+  services:
+    - name: docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+      alias: docker
+  needs: [build-image, security-gate]
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - until docker info > /dev/null 2>&1; do sleep 1; done
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+    - sh .devsecops/publish.sh image.tar "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+  timeout: 15 minutes
+  artifacts:
+    paths: [image-ref.txt]
+  rules:
+    - if: $PUBLISH_IMAGE == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+
+sign-image:
+  stage: publish
+  image: python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f
+  needs: [security-gate, publish-image]
+  id_tokens:
+    SIGSTORE_ID_TOKEN: # Short-lived signing identity instead of a stored key.
+      aud: sigstore
+  script:
+    - mkdir -p ~/.docker
+    - >-
+      python3 -c 'import base64, json, os;
+      login = base64.b64encode((os.environ["CI_REGISTRY_USER"] + ":" + os.environ["CI_REGISTRY_PASSWORD"]).encode()).decode();
+      print(json.dumps({"auths": {os.environ["CI_REGISTRY"]: {"auth": login}}}))' > ~/.docker/config.json
+    - .devsecops/sign.sh "$(cat image-ref.txt)" devsecops-reports/sbom.spdx.json
+  rules:
+    - if: $PUBLISH_IMAGE == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"

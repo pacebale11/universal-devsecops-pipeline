@@ -1,0 +1,70 @@
+# Universal DevSecOps pipeline for Bitbucket Pipelines. The scans live in .devsecops/run.sh.
+#
+# Turn on the merge check "Minimum number of successful builds" for main. Only Bitbucket
+# Premium enforces merge checks, on other plans they are a warning.
+# Nightly scan: schedule the custom pipeline "nightly" under Pipelines > Schedules.
+image: python:3.13-bookworm@sha256:13fd93ea124518ab0c504b2eabd13e11d22706a958c82c0091b0399f22c2f82f
+
+clone:
+  depth: full
+
+definitions:
+  caches:
+    devsecops: .devsecops-home/cache # Checksums are verified again after a restore.
+  steps:
+    - step: &quick-checks
+        name: quick-checks
+        max-time: 10
+        caches: [devsecops]
+        script:
+          - export DEVSECOPS_HOME="$BITBUCKET_CLONE_DIR/.devsecops-home" BASE_SHA="$BITBUCKET_PR_DESTINATION_COMMIT"
+          - .devsecops/run.sh fast
+        after-script:
+          - python3 .devsecops/bitbucket_report.py
+        artifacts: [devsecops-reports/**]
+    - step: &security-gate
+        name: security-gate
+        max-time: 30
+        size: 2x
+        services: [docker]
+        caches: [devsecops]
+        script:
+          - export DEVSECOPS_HOME="$BITBUCKET_CLONE_DIR/.devsecops-home" BASE_SHA="${BITBUCKET_PR_DESTINATION_COMMIT:-}"
+          - .devsecops/run.sh full
+        after-script:
+          - python3 .devsecops/bitbucket_report.py
+        artifacts: [devsecops-reports/**]
+    - step: &publish
+        # Off unless PUBLISH_IMAGE is "true". Needs REGISTRY, REGISTRY_IMAGE, REGISTRY_USER,
+        # REGISTRY_PASSWORD, COSIGN_PRIVATE_KEY and COSIGN_PASSWORD as secured variables.
+        # Sigstore does not accept Bitbucket's identity tokens, so signing needs a key here.
+        name: publish
+        max-time: 15
+        services: [docker]
+        script:
+          - bash .devsecops/defectdojo.sh "$BITBUCKET_REPO_FULL_NAME" "$BITBUCKET_BRANCH" || echo "DefectDojo upload failed, continuing."
+          - if [ "${PUBLISH_IMAGE:-}" != "true" ]; then echo "Publishing is off."; exit 0; fi
+          - echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
+          - sh .devsecops/publish.sh devsecops-reports/image.tar "$REGISTRY_IMAGE:$BITBUCKET_COMMIT"
+          - .devsecops/sign.sh "$(cat image-ref.txt)" devsecops-reports/sbom.spdx.json
+
+pipelines:
+  pull-requests:
+    "**":
+      # The full scan always runs. A manual step would not be safe: Bitbucket reports a
+      # pipeline that waits for a click as successful (BCLOUD-16689).
+      - parallel:
+          - step: *quick-checks
+          - step: *security-gate
+  branches:
+    main:
+      - step: *security-gate
+      - step: *publish
+  custom:
+    nightly:
+      - step:
+          <<: *security-gate
+          name: nightly
+          script:
+            - export DEVSECOPS_HOME="$BITBUCKET_CLONE_DIR/.devsecops-home"
+            - .devsecops/run.sh nightly

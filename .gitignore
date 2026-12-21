@@ -1,0 +1,5 @@
+devsecops-reports/
+demo-reports/
+.devsecops-home/
+__pycache__/
+*.db

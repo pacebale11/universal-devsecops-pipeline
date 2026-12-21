@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 14} # Give a compromised release time to be noticed.
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: pip
+    directories: [/.devsecops, /demo/fixed-app]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 14}
+  - package-ecosystem: docker
+    directory: /demo/fixed-app
+    schedule: {interval: weekly}
+    cooldown: {default-days: 14}

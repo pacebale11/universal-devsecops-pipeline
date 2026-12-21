@@ -1,0 +1,10 @@
+# Accepted risks. Every entry needs a reason, an owner and an expiry date.
+# When it expires, the finding blocks again.
+#
+# [[exception]]
+# id = "CVE-2026-12345"            # exact rule or vulnerability ID
+# path = "services/api/*"          # file or image path, * matches anything
+# reason = "Not reachable: we do not use the XML parser"
+# owner = "team-api"
+# created = 2026-12-01
+# expires = 2027-01-15
