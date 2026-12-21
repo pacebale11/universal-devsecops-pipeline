@@ -1,0 +1,31 @@
+# The pipeline is an attack target too. These rules check the CI files themselves.
+rules:
+  - id: github-action-not-pinned
+    languages: [regex]
+    severity: ERROR
+    message: Action pinned to a tag or branch, which its owner (or an attacker) can move. Pin the full commit SHA.
+    metadata: {cwe: "CWE-829"}
+    paths: {include: ["**/.github/workflows/*", "**/action.yml", "**/action.yaml"]}
+    pattern-regex: '(?m)^\s*(?:-\s*)?uses:\s*["'']?(?!\./|docker://\S+@sha256:|[^\s"''#]+@[0-9a-f]{40}\b)[^\s"''#]+'
+  - id: github-pull-request-target
+    languages: [regex]
+    severity: ERROR
+    message: pull_request_target runs with secrets and a write token for outside contributors. Use pull_request.
+    metadata: {cwe: "CWE-829"}
+    paths: {include: ["**/.github/workflows/*"]}
+    pattern-regex: '(?m)^\s*(?:-\s*|on:.*)?pull_request_target\b'
+  - id: ci-image-not-pinned
+    languages: [regex]
+    severity: ERROR
+    message: CI image without a digest. A tag can be replaced at any time, so add @sha256 to it.
+    metadata: {cwe: "CWE-829"}
+    paths: {include: ["**/.gitlab-ci.yml", "**/*.gitlab-ci.yml", "**/bitbucket-pipelines.yml"]}
+    pattern-regex: '(?m)^\s*(?:-\s*)?image:\s*["'']?(?!\S*@sha256:|\$)[a-z0-9][^\s"''#]*'
+  - id: ci-curl-pipe-shell
+    languages: [regex]
+    severity: ERROR
+    message: Script downloaded and run without a checksum. Pin a version and verify its SHA-256 first.
+    metadata: {cwe: "CWE-494"}
+    paths:
+      include: ["**/.github/workflows/*", "**/.gitlab-ci.yml", "**/*.gitlab-ci.yml", "**/bitbucket-pipelines.yml", "**/Dockerfile*", "**/*.sh"]
+    pattern-regex: '\b(?:curl|wget)\b[^\n|#]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b'

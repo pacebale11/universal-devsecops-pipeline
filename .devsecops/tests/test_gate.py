@@ -1,0 +1,104 @@
+import datetime as dt
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+import bitbucket_report  # noqa: E402
+import gate  # noqa: E402
+
+POLICY = gate.load_toml("policy.toml")
+TODAY = dt.date(2026, 12, 21)
+
+
+def finding(**changes):
+    return {"category": "dependencies", "id": "CVE-1", "severity": "high", "path": "a.txt", "line": 1,
+            "title": "x", "fixable": True} | changes
+
+
+def status(item, exceptions=()):
+    gate.decide([item], POLICY, list(exceptions))
+    return item["status"]
+
+
+class Decisions(unittest.TestCase):
+    def test_policy(self):
+        self.assertEqual(status(finding()), "blocking")
+        self.assertEqual(status(finding(severity="medium")), "reported")
+        self.assertEqual(status(finding(fixable=False)), "reported")
+        self.assertEqual(status(finding(category="sast", fixable=False)), "blocking")
+        self.assertEqual(status(finding(category="secrets", severity="low")), "blocking")
+
+    def test_old_findings_do_not_block_even_when_they_move(self):
+        items = [finding(line=40), finding(line=90)]
+        gate.mark_existing(items, [finding(line=1)])
+        gate.decide(items, POLICY, [])
+        self.assertEqual([item["status"] for item in items], ["existing", "blocking"])
+
+    def test_exceptions_need_details_and_expire(self):
+        entry = {"id": "CVE-1", "path": "*", "reason": "r", "owner": "o",
+                 "created": dt.date(2026, 12, 1), "expires": dt.date(2027, 1, 1)}
+        check = lambda **c: gate.valid_exceptions({"exception": [entry | c]}, POLICY, TODAY)[0]  # noqa: E731
+        self.assertEqual(status(finding(), check()), "accepted")
+        self.assertEqual(status(finding(id="CVE-2"), check()), "blocking")
+        for bad in ({"reason": ""}, {"expires": dt.date(2026, 12, 20)}, {"expires": dt.date(2028, 1, 1)},
+                    {"created": dt.date(2027, 1, 1)}):
+            self.assertEqual(check(**bad), [], bad)
+
+
+class Reports(unittest.TestCase):
+    def run_gate(self, sarif, state="ok 1"):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name in ("status", "sarif"):
+                (root / name).mkdir()
+            if state:
+                (root / "status/sast").write_text(state)
+            if sarif is not None:
+                (root / "sarif/sast.sarif").write_text(sarif)
+            done = subprocess.run([sys.executable, str(HERE / "gate.py"), "evaluate", "--reports", folder,
+                                   "--mode", "full", "--expect", "sast"], capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin"})
+            files = {str(p.relative_to(root)): p.read_text() for p in root.rglob("*") if p.is_file()}
+            return done.returncode, files
+
+    @staticmethod
+    def sarif(**result):
+        return json.dumps({"runs": [{"tool": {"driver": {"rules": []}}, "results": [
+            {"ruleId": "r", "level": "error", "message": {"text": "m"}} | result] if result else []}]})
+
+    def test_clean_scan_passes(self):
+        self.assertEqual(self.run_gate(self.sarif())[0], 0)
+
+    def test_fails_closed(self):
+        clean = self.sarif()
+        for sarif, state in ((clean, "error 1"), (clean, None), (None, "ok 1"), ("", "ok 1"), ("{broken", "ok 1")):
+            code, files = self.run_gate(sarif, state)
+            self.assertEqual(code, 1, (sarif, state))
+            self.assertIn("did not finish", files["report.md"])
+
+    def test_snippets_never_reach_a_report(self):
+        code, files = self.run_gate(self.sarif(locations=[{"physicalLocation": {
+            "artifactLocation": {"uri": "a.py"}, "region": {"startLine": 3, "snippet": {"text": "HUNTER2"}}}}]))
+        self.assertEqual(code, 1)
+        self.assertNotIn("HUNTER2", "".join(files.values()))
+
+    def test_untrusted_text_is_escaped(self):
+        escaped = gate.md("a|b\n<img src=x> [c](http://d) @someone `")
+        for char in "|\n<>[]@`":
+            self.assertNotIn(char, escaped)
+        self.assertEqual(gate.workflow_escape("a\n::error::x"), "a%0A::error::x")
+
+    def test_bitbucket_payload(self):
+        item = finding(status="blocking")
+        report, notes = bitbucket_report.payloads(
+            {"passed": False, "mode": "full", "errors": [], "findings": [item] * 150})
+        self.assertEqual((report["result"], len(notes), notes[0]["severity"]), ("FAILED", 100, "HIGH"))
+
+
+if __name__ == "__main__":
+    unittest.main()

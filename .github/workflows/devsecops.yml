@@ -1,0 +1,174 @@
+# Universal DevSecOps pipeline for GitHub Actions. The scans live in .devsecops/run.sh.
+#
+# Require the check named "security-gate" in the branch rules for main.
+name: devsecops
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  merge_group: # Only used where a merge queue is available (organizations).
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *" # Finds vulnerabilities disclosed after the code was merged.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # A new push to a pull request cancels the scan of the old one.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quick-checks:
+    name: quick-checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.devsecops/cache # Checksums are verified again after a restore.
+          key: devsecops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.devsecops/tools.lock', '.devsecops/requirements.txt') }}
+      - run: .devsecops/run.sh fast
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+  security-gate:
+    # Drafts only get the quick checks. The name changes with them, so the required
+    # check "security-gate" stays pending until the full scan has really run.
+    name: ${{ github.event.pull_request.draft && 'full scan (when ready for review)' || 'security-gate' }}
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.devsecops/cache
+          key: devsecops-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.devsecops/tools.lock', '.devsecops/requirements.txt') }}
+      - run: .devsecops/run.sh "$MODE"
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'nightly' || 'full' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      - name: Upload the full report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-report
+          path: |
+            devsecops-reports/
+            !devsecops-reports/image.tar
+          retention-days: 30
+      - name: Keep the scanned image for publishing
+        if: github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scanned-image
+          path: devsecops-reports/image.tar
+          retention-days: 1
+
+  security-tab:
+    name: security-tab
+    # The Security tab is free for public repositories. Private ones need GitHub Code Security.
+    needs: security-gate
+    if: >-
+      !cancelled() && needs.security-gate.result != 'skipped' && github.event.repository.visibility == 'public'
+      && github.event_name != 'merge_group'
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      security-events: write # Upload to the Security tab.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-report
+      - uses: github/codeql-action/upload-sarif@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+        with:
+          sarif_file: sarif
+
+  defectdojo:
+    name: defectdojo
+    # Off unless the repository variable DEFECTDOJO_URL is set. Never affects the gate.
+    needs: security-gate
+    if: >-
+      !cancelled() && needs.security-gate.result != 'skipped' && vars.DEFECTDOJO_URL != ''
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-report
+          path: devsecops-reports
+      - run: .devsecops/defectdojo.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+        env:
+          DEFECTDOJO_URL: ${{ vars.DEFECTDOJO_URL }}
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_TOKEN }}
+
+  publish:
+    name: publish
+    # Off unless the repository variable PUBLISH_IMAGE is "true".
+    needs: security-gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # Push the image.
+      id-token: write # Short-lived signing identity instead of a stored key.
+      attestations: write # Store the signed provenance and SBOM.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scanned-image
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-report
+          path: devsecops-reports
+      - name: Push the image that was scanned
+        id: push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          .devsecops/publish.sh image.tar "$image:$GITHUB_SHA"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$(cut -d@ -f2 image-ref.txt)" >> "$GITHUB_OUTPUT"
+      # Attestations need a public repository or GitHub Enterprise Cloud.
+      - name: Sign the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Sign the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: devsecops-reports/sbom.spdx.json
+          push-to-registry: true
