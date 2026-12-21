@@ -34,7 +34,7 @@ Everything below the threshold is reported without blocking. Thresholds are in [
 
 ## Fast and secure
 
-- **All scanners run in parallel in one job**, with one checkout and one install.
+- **All scanners run in parallel in one job.** For the demo app on GitHub's hosted runners, the quick checks take about 45 seconds and the full scan, including the image build, about a minute.
 - **Only new code findings block a pull request.** Old ones are listed as "already there", so an existing project can adopt this without fixing its whole history first.
 - **A new push cancels the old scan** on GitHub and GitLab.
 - **Drafts get the quick checks only** on GitHub and GitLab. The full scan is required before the merge, so problems show up in the pull request and not after it.
@@ -77,6 +77,10 @@ BASE_SHA=origin/main .devsecops/run.sh fast
 | Gate can be enforced on the free plan | Public repositories | Yes | No, needs Premium |
 
 Reports never contain a secret's value or source code. Sending them to [DefectDojo](docs/setup.md#defectdojo-optional) is optional.
+
+## Status
+
+The GitHub pipeline runs on every change to this repository. The GitLab and Bitbucket files use the same scripts and pass their platform's schema check, but have not run on those platforms yet. The optional image publishing and DefectDojo upload have not been tried against a real registry or server yet either.
 
 ## Accepting a risk
 
