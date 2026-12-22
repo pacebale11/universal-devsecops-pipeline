@@ -1,0 +1,11 @@
+# Passed to Trivy explicitly, so a trivy.yaml in the scanned code is never read.
+scan:
+  maven:
+    # Trivy looks up pom.xml packages online. Maven Central limits requests per address, and hosted
+    # runners share theirs, so Google's copy is asked first. Keep Maven Central last: gate.py
+    # trusts the last server when it says that a package does not exist.
+    mirrors:
+      - source: https://repo.maven.apache.org/maven2/
+        targets:
+          - https://maven-central.storage-download.googleapis.com/maven2/
+          - https://repo1.maven.org/maven2/

@@ -12,6 +12,8 @@
 | Long-lived signing keys leak | GitHub and GitLab sign with a short-lived identity. Bitbucket needs a key, because Sigstore does not accept its tokens. |
 | The published image differs from the scanned one | The exact archive that was scanned is pushed. It is not built again. |
 | A finding is silenced quietly | Inline ignores for secrets and code are off. Exceptions need a reason, an owner and an expiry date. |
+| A pull request brings its own Trivy configuration | Trivy only reads [trivy.yaml](../.devsecops/trivy.yaml) from the pipeline's own folder. |
+| Java packages are skipped because Maven Central refuses requests | A second server has the same packages. If none of them answers, the merge is blocked. |
 | A scanner crashes and looks clean | A missing, broken or failed report blocks the merge. |
 | The report leaks something | Secret values are redacted, and source snippets and commit authors are removed. |
 
@@ -20,6 +22,7 @@
 - **A pull request can edit the pipeline itself.** The report points this out, and [CODEOWNERS](../.github/CODEOWNERS) can require a review, but the rules live in the same repository. Teams that need more should keep `.devsecops/` in a separate repository that they control.
 - **Trivy's inline ignores still work** (`#trivy:ignore`), because Trivy cannot turn them off. Look for them in review.
 - **Semgrep's registry rules and Trivy's vulnerability database are not pinned.** They have to be current to be useful, so a result can change from one day to the next.
+- **Dependencies of private Java packages.** Packages that are not on Maven Central are listed in the report as "NOT checked".
 - **A vulnerability without a released fix is reported, not blocked.** Set `fixable_only = false` to change that.
 - **No tests against the running app (DAST).** Add those after a deployment to a test environment.
 - **Checksums prove that a file has not changed since it was pinned.** They do not prove that the release was clean on that day. The 14 days are there for that.

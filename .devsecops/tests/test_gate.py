@@ -126,6 +126,19 @@ class Reports(unittest.TestCase):
                              ["a/package.json", "d/requirements.txt", "f/pyproject.toml", "h/composer.json",
                               "j/Gemfile", "l/build.gradle", "n/App.csproj"])
 
+    def test_java_packages_that_were_not_looked_up(self):
+        def failed(server, package, reason):
+            return f'x\tDEBUG\t[pom] Failed to fetch\turl="https://{server}/{package}.pom" {reason}\n'
+
+        missing = 'x\tDEBUG\t[pom] Repository error\terr="{} was not found in local/remote repositories"\n'
+        private = failed("mirror", "com/x/p/1/p-1", "statusCode=404") + failed("central", "com/x/p/1/p-1", "statusCode=404")
+        down = failed("mirror", "org/a/b/2/b-2", "statusCode=404") + failed("central", "org/a/b/2/b-2", "statusCode=503")
+        offline = failed("central", "org/a/c/3/c-3", 'err="Get \\"https://x\\": connection refused"')
+        served_by_second = failed("mirror", "org/a/d/4/d-4", "statusCode=500")
+        log = private + missing.format("com.x:p:1") + down + missing.format("org.a:b:2") \
+            + offline + missing.format("org.a:c:3") + served_by_second + missing.format("com.x:s:1-SNAPSHOT")
+        self.assertEqual(gate.java_lookups(log), (["org.a:b:2", "org.a:c:3"], ["com.x:p:1", "com.x:s:1-SNAPSHOT"]))
+
     def test_bitbucket_payload(self):
         item = finding(status="blocking")
         report, notes = bitbucket_report.payloads(

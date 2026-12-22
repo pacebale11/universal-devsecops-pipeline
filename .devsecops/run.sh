@@ -16,6 +16,7 @@ export DEVSECOPS_HOME="${DEVSECOPS_HOME:-$HOME/.devsecops}"
 export PATH="$DEVSECOPS_HOME/bin:$PATH"
 export SEMGREP_ENABLE_VERSION_CHECK=0 SEMGREP_SEND_METRICS=off SYFT_CHECK_FOR_APP_UPDATE=false
 export TRIVY_CACHE_DIR="$DEVSECOPS_HOME/trivy" TRIVY_DISABLE_TELEMETRY=true TRIVY_SKIP_VERSION_CHECK=true
+export TRIVY_CONFIG="${TRIVY_CONFIG:-$here/trivy.yaml}"
 root="${SCAN_ROOT:-$(git rev-parse --show-toplevel)}"
 cd "$root"
 reports="${root:?}/devsecops-reports"
@@ -56,11 +57,12 @@ task_sast() {
   semgrep "${args[@]}" .
 }
 
-trivy_fs() { # directory, output
-  local args=(fs --quiet --scanners "vuln,misconfig" --skip-db-update --skip-check-update --ignorefile ""
+trivy_fs() { # directory, output, log
+  # Only the debug log tells which Java packages could not be looked up. gate.py reads it.
+  local args=(fs --debug --scanners "vuln,misconfig" --skip-db-update --skip-check-update --ignorefile ""
     --format sarif --output "$2") path
   while read -r path; do [[ -z "$path" ]] || args+=(--skip-dirs "$path"); done <<<"$excludes"
-  (cd "$1" && trivy "${args[@]}" .)
+  (cd "$1" && trivy "${args[@]}" .) 2> "$3" || { grep -v $'\tDEBUG\t' "$3" >&2; return 1; }
 }
 
 task_trivy() {
@@ -70,9 +72,9 @@ task_trivy() {
   if [[ -n "$BASE_SHA" ]]; then
     mkdir -p "$base_tree"
     git archive "$BASE_SHA" | tar -x -C "$base_tree"
-    trivy_fs "$base_tree" "$reports/base/trivy.sarif" & pid=$!
+    trivy_fs "$base_tree" "$reports/base/trivy.sarif" "$reports/tmp/trivy-base.log" & pid=$!
   fi
-  trivy_fs "$reports/tmp/tree" "$reports/sarif/trivy.sarif"
+  trivy_fs "$reports/tmp/tree" "$reports/sarif/trivy.sarif" "$reports/tmp/trivy.log"
   [[ -z "$pid" ]] || wait "$pid"
 }
 
