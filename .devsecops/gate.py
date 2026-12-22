@@ -117,6 +117,25 @@ def sanitize(path: pathlib.Path, scanner: str) -> list[str]:
     return warnings
 
 
+def repair_merge_paths(path: pathlib.Path, tree: pathlib.Path, exclude: list[str]) -> None:
+    """Gitleaks reports a file from a merge conflict as b/NAME, so an excluded folder is not recognized."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for run in data.get("runs", []):
+        kept = []
+        for result in run.get("results") or []:
+            for location in result.get("locations") or []:
+                file = location.get("physicalLocation", {}).get("artifactLocation", {})
+                name = file.get("uri", "")
+                if name.startswith("b/") and not (tree / name).exists() and (tree / name[2:]).exists():
+                    file["uri"] = name[2:]
+            where = [item.get("physicalLocation", {}).get("artifactLocation", {}).get("uri", "")
+                     for item in result.get("locations") or []]
+            if not where or not all(any(name.startswith(f"{item}/") for item in exclude) for name in where):
+                kept.append(result)
+        run["results"] = kept
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 # Where each package manager keeps exact versions. Trivy reads these files.
 LOCKS = {
     "package.json": ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"),
@@ -300,6 +319,8 @@ def evaluate(args) -> int:
         try:
             if status.read_text().split()[0] != "ok":
                 raise ValueError("the scanner failed, see its log")
+            if scanner == "secrets":
+                repair_merge_paths(sarif, reports / "tmp" / "tree", policy["scan"]["exclude"])
             warnings = sanitize(sarif, scanner)
             if warnings:
                 notes.append(f"{scanner} could not read everything, {len(warnings)} "

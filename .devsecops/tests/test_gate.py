@@ -126,6 +126,19 @@ class Reports(unittest.TestCase):
                              ["a/package.json", "d/requirements.txt", "f/pyproject.toml", "h/composer.json",
                               "j/Gemfile", "l/build.gradle", "n/App.csproj"])
 
+    def test_paths_from_a_merge_conflict_are_repaired(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tree, sarif = pathlib.Path(folder, "tree"), pathlib.Path(folder, "x.sarif")
+            for name in ("app/a", "b/real", "demo/x"):
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).touch()
+            uri = lambda name: {"physicalLocation": {"artifactLocation": {"uri": name}}}  # noqa: E731
+            names = ["b/app/a", "b/real", "b/gone", "b/demo/x"]
+            sarif.write_text(json.dumps({"runs": [{"results": [{"locations": [uri(name)]} for name in names]}]}))
+            gate.repair_merge_paths(sarif, tree, ["demo"])
+            results = json.loads(sarif.read_text())["runs"][0]["results"]
+            self.assertEqual([item["locations"] for item in results], [[uri("app/a")], [uri("b/real")], [uri("b/gone")]])
+
     def test_java_packages_that_were_not_looked_up(self):
         def failed(server, package, reason):
             return f'x\tDEBUG\t[pom] Failed to fetch\turl="https://{server}/{package}.pom" {reason}\n'
