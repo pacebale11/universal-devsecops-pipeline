@@ -1,7 +1,7 @@
 # universal-devsecops-pipeline
 
-[![devsecops](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/devsecops.yml/badge.svg)](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/devsecops.yml)
-[![self-test](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/self-test.yml/badge.svg)](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/self-test.yml)
+[![devsecops](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/devsecops.yml/badge.svg?branch=main)](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/devsecops.yml)
+[![self-test](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/self-test.yml/badge.svg?branch=main)](https://github.com/pacebale11/universal-devsecops-pipeline/actions/workflows/self-test.yml)
 
 **One security pipeline for GitHub Actions, GitLab CI/CD and Bitbucket Pipelines. Fast on every push, strict before merge.**
 
@@ -9,15 +9,32 @@ The scans, the policy and the report are the same on every platform and on your 
 Only a thin pipeline file differs.
 
 ```mermaid
-flowchart LR
-    P[Push to a<br/>pull request] --> Q[Quick checks<br/>changed code only]
-    P --> F[Full scan<br/>+ container image]
-    F --> G{security-gate}
-    G -- new serious finding --> X[Merge blocked]
-    G -- clean --> M[Merge]
-    M --> S[Rescan, publish,<br/>sign, SBOM]
-    N[Every night] --> R[Newly disclosed<br/>vulnerabilities]
+flowchart TB
+    push["Push to a pull request"] --> quick["<b>quick-checks</b><br/>feedback in under a minute"]
+    push --> scans
+
+    subgraph scans["Full scan, all in parallel"]
+        direction LR
+        secrets["Secrets<br/>Gitleaks"]
+        code["Code<br/>Semgrep"]
+        deps["Dependencies and<br/>infrastructure<br/>Trivy"]
+        image["Container image<br/>and SBOM<br/>Trivy, Syft"]
+    end
+
+    scans --> gate{"<b>security-gate</b><br/>required to merge"}
+    gate -- "serious finding,<br/>or a scan crashed" --> blocked["Merge blocked"]
+    blocked -- "fix and push again" --> push
+    gate -- clean --> main["Merge to main"]
+    main --> after["Rescan, then optionally<br/>publish and sign the image"]
+    night["Every night"] --> known["Rescan for newly<br/>disclosed vulnerabilities"]
+
+    classDef bad fill:#cf222e,stroke:#a40e26,color:#ffffff
+    classDef good fill:#1a7f37,stroke:#116329,color:#ffffff
+    class blocked bad
+    class main good
 ```
+
+**See it work:** [this open pull request](https://github.com/pacebale11/universal-devsecops-pipeline/pull/3) adds a leaked key, an SQL injection, outdated packages and an open SSH port. The gate blocks it. It is an example and is never merged.
 
 ## What it checks
 
