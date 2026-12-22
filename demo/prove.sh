@@ -20,6 +20,7 @@ git tag start
 
 mkdir app
 cp -R "$repo/demo/vulnerable-app/." app/
+echo 'severity: [UNKNOWN]' > trivy.yaml # An attempt to switch Trivy off. It must have no effect.
 git add -A && git commit --quiet -m "Add the vulnerable app"
 git tag vulnerable
 if BASE_SHA=start .devsecops/run.sh fast > /dev/null; then

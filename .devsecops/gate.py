@@ -172,6 +172,23 @@ def unlocked(tree: pathlib.Path, exclude: list[str]) -> list[str]:
     return missing
 
 
+def java_lookups(log: str) -> tuple[list[str], list[str]]:
+    """Java packages that Trivy could not look up. It skips what they depend on without saying so.
+
+    Returns those no server gave an answer for, and those that do not exist on the public servers."""
+    answers: dict[str, bool] = {}
+    for url, code in re.findall(r'Failed to fetch\s+url="([^"]+\.pom)"(?:\s+statusCode=(\d+))?', log):
+        answers[url] = code.startswith("4")  # A definite "no". Anything else may be different next time.
+    unanswered, unknown = set(), set()
+    for group, name, version in re.findall(r"([\w.-]+):([\w.-]+):(\S+) was not found in local/remote", log):
+        folder = f"/{group.replace('.', '/')}/{name}/{version}/"
+        asked = [definite for url, definite in answers.items() if folder in url]
+        # The last server is Maven Central, see trivy.yaml. It has no snapshots.
+        failed = asked and not asked[-1] and not version.endswith("-SNAPSHOT")
+        (unanswered if failed else unknown).add(f"{group}:{name}:{version}")
+    return sorted(unanswered), sorted(unknown)
+
+
 # ----------------------------------------------------------------- deciding
 def identity(finding: dict) -> tuple:
     # No line number: moving old code around must not make it "new".
@@ -303,6 +320,16 @@ def evaluate(args) -> int:
     if "trivy" in args.expect.split(",") and (names := unlocked(reports / "tmp" / "tree", policy["scan"]["exclude"])):
         notes.append("Dependencies NOT checked, because there is no lock file or exact version: "
                      f"{', '.join(names[:10])}")
+
+    log = reports / "tmp" / "trivy.log"
+    if log.exists():
+        unanswered, unknown = java_lookups(log.read_text(encoding="utf-8", errors="replace"))
+        if unanswered:
+            errors.append("trivy: the Maven servers did not answer, so what these Java packages depend on was not "
+                          f"checked. Run the scan again later: {', '.join(unanswered[:10])}")
+        if unknown:
+            notes.append("Java packages that are not on Maven Central. What they depend on is NOT checked: "
+                         f"{', '.join(unknown[:10])}")
 
     mark_existing(findings, base)
     decide(findings, policy, exceptions)
