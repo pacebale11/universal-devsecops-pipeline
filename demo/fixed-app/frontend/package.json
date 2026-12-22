@@ -1,0 +1,8 @@
+{
+  "name": "fixed-frontend",
+  "private": true,
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "react": "^19.3.1"
+  }
+}

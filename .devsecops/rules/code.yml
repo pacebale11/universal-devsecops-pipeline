@@ -101,3 +101,188 @@ rules:
       - pattern: exec.Command("bash", "-c", ...)
       - pattern: exec.CommandContext($CTX, "sh", "-c", ...)
       - pattern: exec.CommandContext($CTX, "bash", "-c", ...)
+  - id: php-sql-injection
+    languages: [php]
+    severity: ERROR
+    message: SQL built from request data. Use a prepared statement with placeholders instead.
+    metadata: {cwe: "CWE-89", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: &php-request
+      - pattern: $_GET
+      - pattern: $_POST
+      - pattern: $_REQUEST
+      - pattern: $_COOKIE
+    pattern-sanitizers: &php-number
+      - pattern: (int) $X
+      - pattern: intval(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB->query($QUERY, ...)
+              - pattern: $DB->exec($QUERY, ...)
+              - pattern: $DB->prepare($QUERY, ...)
+              - pattern: mysqli_query($DB, $QUERY, ...)
+              - pattern: pg_query($DB, $QUERY, ...)
+          - focus-metavariable: $QUERY
+  - id: php-command-injection
+    languages: [php]
+    severity: ERROR
+    message: Request data reaches a shell. Avoid the shell, or pass every value through escapeshellarg.
+    metadata: {cwe: "CWE-78", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: *php-request
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
+      - pattern: (int) $X
+      - pattern: intval(...)
+    pattern-sinks:
+      - pattern: shell_exec(...)
+      - pattern: exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: popen(...)
+  - id: java-sql-injection
+    languages: [java]
+    severity: ERROR
+    message: SQL built from request data. Use a PreparedStatement with placeholders instead.
+    metadata: {cwe: "CWE-89", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: &java-request
+      - pattern: (HttpServletRequest $R).getParameter(...)
+      - pattern: (HttpServletRequest $R).getHeader(...)
+      - pattern: (HttpServletRequest $R).getQueryString()
+      - patterns: # Spring controllers
+          - pattern-either:
+              - pattern: '$TYPE $METHOD(..., @RequestParam $T $VALUE, ...) { ... }'
+              - pattern: '$TYPE $METHOD(..., @PathVariable $T $VALUE, ...) { ... }'
+              - pattern: '$TYPE $METHOD(..., @RequestBody $T $VALUE, ...) { ... }'
+          - focus-metavariable: $VALUE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.executeQuery($QUERY, ...)
+              - pattern: $DB.executeUpdate($QUERY, ...)
+              - pattern: $DB.prepareStatement($QUERY, ...)
+              - pattern: $DB.queryForObject($QUERY, ...)
+              - pattern: $DB.queryForList($QUERY, ...)
+              - pattern: $DB.createNativeQuery($QUERY, ...)
+          - focus-metavariable: $QUERY
+  - id: java-command-injection
+    languages: [java]
+    severity: ERROR
+    message: Request data reaches a system command. Do not start a process with a value from a request.
+    metadata: {cwe: "CWE-78", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: *java-request
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: new ProcessBuilder(...)
+  - id: ruby-sql-injection
+    languages: [ruby]
+    severity: ERROR
+    message: SQL built from request data. Pass values as query parameters instead.
+    metadata: {cwe: "CWE-89", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: &ruby-request
+      - pattern: params
+      - pattern: cookies
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.execute($QUERY, ...)
+              - pattern: $DB.exec_query($QUERY, ...)
+              - pattern: $DB.find_by_sql($QUERY, ...)
+              - pattern: '$MODEL.where("...#{$QUERY}...", ...)'
+          - focus-metavariable: $QUERY
+  - id: ruby-command-injection
+    languages: [ruby]
+    severity: ERROR
+    message: Request data reaches a shell. Pass the program and its arguments separately.
+    metadata: {cwe: "CWE-78", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: *ruby-request
+    pattern-sinks: # With one argument Ruby uses a shell, with several it does not.
+      - pattern: system($COMMAND)
+      - pattern: exec($COMMAND)
+      - pattern: spawn($COMMAND)
+      - pattern: IO.popen($COMMAND)
+      - pattern: "`...#{$COMMAND}...`"
+  - id: csharp-sql-injection
+    languages: [csharp]
+    severity: ERROR
+    message: SQL built from request data. Use a command parameter instead.
+    metadata: {cwe: "CWE-89", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: &csharp-request
+      - pattern: Request.Query
+      - pattern: Request.Form
+      - pattern: Request.Headers
+      - pattern: Request.Cookies
+      - pattern: Request.RouteValues
+      - patterns: # Controller arguments
+          - pattern-either:
+              - pattern: '$TYPE $METHOD(..., [FromQuery] $T $VALUE, ...) { ... }'
+              - pattern: '$TYPE $METHOD(..., [FromRoute] $T $VALUE, ...) { ... }'
+              - pattern: '$TYPE $METHOD(..., [FromBody] $T $VALUE, ...) { ... }'
+          - focus-metavariable: $VALUE
+    pattern-sinks:
+      - patterns:
+          - pattern: $COMMAND.CommandText = $QUERY;
+          - focus-metavariable: $QUERY
+      - pattern: new SqlCommand(...)
+      - pattern: $DB.ExecuteSqlRaw(...)
+      - pattern: $DB.FromSqlRaw(...)
+  - id: csharp-command-injection
+    languages: [csharp]
+    severity: ERROR
+    message: Request data reaches a system command. Do not start a process with a value from a request.
+    metadata: {cwe: "CWE-78", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: *csharp-request
+    pattern-sinks:
+      - pattern: Process.Start(...)
+      - pattern: new ProcessStartInfo(...)
+  - id: browser-cross-site-scripting
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Data from the page address becomes HTML, so a link can run code in a visitor's browser. Show it as text, or clean it with DOMPurify.
+    metadata: {cwe: "CWE-79", owasp: "A03:2021"}
+    mode: taint
+    pattern-sources: &browser-address
+      - pattern: window.location
+      - pattern: document.location
+      - pattern: location.search
+      - pattern: location.hash
+      - pattern: location.href
+      - pattern: document.referrer
+      - pattern: useSearchParams(...)
+      - pattern: useParams(...)
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: encodeURIComponent(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "$ELEMENT.innerHTML = $HTML"
+              - pattern: "$ELEMENT.outerHTML = $HTML"
+              - pattern: $ELEMENT.insertAdjacentHTML($WHERE, $HTML)
+              - pattern: document.write($HTML)
+              - pattern: "<$TAG dangerouslySetInnerHTML={{ __html: $HTML }} />"
+          - focus-metavariable: $HTML
+      - pattern: eval(...)
+  - id: browser-open-redirect
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Data from the page address decides where the visitor goes, including javascript links. Choose from a fixed list of pages.
+    metadata: {cwe: "CWE-601", owasp: "A01:2021"}
+    mode: taint
+    pattern-sources: *browser-address
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: window.location.href = $URL
+              - pattern: window.location = $URL
+              - pattern: location.href = $URL
+              - pattern: window.location.assign($URL)
+              - pattern: window.location.replace($URL)
+          - focus-metavariable: $URL

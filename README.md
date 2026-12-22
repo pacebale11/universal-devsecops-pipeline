@@ -34,17 +34,24 @@ Everything below the threshold is reported without blocking. Thresholds are in [
 
 ## Languages
 
-Go, Python and Node are proven: [demo/prove.sh](demo/prove.sh) requires a blocked code flaw and a blocked dependency for each.
+[demo/prove.sh](demo/prove.sh) proves each of these on every change: a vulnerable demo must be blocked for its code flaws and for a vulnerable dependency, and the fixed version must pass.
 
-| Language | Code flaws | Vulnerable dependencies are read from |
-|---|---|---|
-| Go | Local rules and Semgrep registry | `go.mod` |
-| Python | Local rules and Semgrep registry | `requirements.txt` with exact versions, `uv.lock`, `poetry.lock`, `Pipfile.lock` |
-| Node (JavaScript, TypeScript) | Local rules and Semgrep registry | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` |
+| Language | Vulnerable dependencies are read from |
+|---|---|
+| Go | `go.mod` |
+| Python | `requirements.txt` with exact versions, `uv.lock`, `poetry.lock`, `Pipfile.lock` |
+| Node (JavaScript, TypeScript) | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` |
+| Frontend (React and plain browser code) | Same as Node |
+| PHP | `composer.lock` |
+| Java | `pom.xml`, `gradle.lockfile` |
+| Ruby | `Gemfile.lock` |
+| C# | `packages.lock.json` |
+
+The [local rules](.devsecops/rules/code.yml) catch SQL and command injection in each server language, and cross-site scripting and unsafe redirects in the browser. Semgrep's registry packs add many more.
 
 **Commit your lock file.** Without exact versions there is nothing to compare with known vulnerabilities. The report then names the file as "NOT checked". Development-only Node packages are not scanned.
 
-Semgrep and Trivy support more languages, but those are not tested here.
+Semgrep and Trivy support more languages, but those are not tested here. Vue and Angular templates are not tested either.
 
 ## Fast and secure
 

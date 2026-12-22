@@ -35,12 +35,26 @@ hit = {f["category"] for f in data["findings"] if f["status"] == "blocking"}
 missing = {"secrets", "sast", "dependencies", "iac"} - hit
 if missing:
     raise SystemExit(f"FAIL: nothing blocked by: {', '.join(sorted(missing))}")
-for language, prefix, suffix in (("Python", "app/", ".py"), ("Node", "app/node/", ".js"), ("Go", "app/go/", ".go")):
-    paths = {(f["category"], f["path"].endswith(suffix)) for f in data["findings"] if f["status"] == "blocking"
-             and f["path"].startswith(prefix) and (language != "Python" or f["path"].count("/") == 1)}
-    if ("sast", True) not in paths or "dependencies" not in {category for category, _ in paths}:
-        raise SystemExit(f"FAIL: {language} needs a blocked code flaw and a blocked dependency, got {paths}")
-    print(f"OK: {language} code flaws and vulnerable dependencies are blocked")
+# Folder, and the local rules that have to block there. A vulnerable dependency has to block too.
+languages = {
+    "Python": ("", ["python-sql-injection", "python-command-injection", "python-flask-debug"]),
+    "Node": ("node/", ["node-sql-injection", "node-command-injection"]),
+    "Frontend": ("frontend/", ["browser-cross-site-scripting", "browser-open-redirect"]),
+    "Go": ("go/", ["go-sql-injection", "go-command-injection"]),
+    "PHP": ("php/", ["php-sql-injection", "php-command-injection"]),
+    "Java": ("java/", ["java-sql-injection", "java-command-injection"]),
+    "Ruby": ("ruby/", ["ruby-sql-injection", "ruby-command-injection"]),
+    "C#": ("csharp/", ["csharp-sql-injection", "csharp-command-injection"]),
+}
+for language, (folder, rules) in languages.items():
+    blocked = [f for f in data["findings"] if f["status"] == "blocking" and f["path"].startswith(f"app/{folder}")
+               and (folder or f["path"].count("/") == 1)]
+    found = {f["id"].split(".")[-1] for f in blocked if f["category"] == "sast"}
+    if missing := set(rules) - found:
+        raise SystemExit(f"FAIL: {language}: not caught: {', '.join(sorted(missing))}")
+    if not any(f["category"] == "dependencies" for f in blocked):
+        raise SystemExit(f"FAIL: {language}: no vulnerable dependency blocked")
+    print(f"OK: {language}: code flaws and vulnerable dependencies are blocked")
 leaked = open("app/config.py").read().split('"')[1]
 import pathlib
 for path in pathlib.Path("devsecops-reports").rglob("*"):

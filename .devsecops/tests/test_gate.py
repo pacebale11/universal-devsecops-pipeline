@@ -87,6 +87,15 @@ class Reports(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("HUNTER2", "".join(files.values()))
 
+    def test_unreadable_code_is_named_without_quoting_it(self):
+        data = json.loads(self.sarif())
+        data["runs"][0]["invocations"] = [{"toolExecutionNotifications": [
+            {"message": {"text": "Syntax error at line a.cs:9:\n `HUNTER2` was unexpected"}}]}]
+        code, files = self.run_gate(json.dumps(data))
+        self.assertEqual(code, 0)
+        self.assertIn("a.cs:9", files["report.md"])
+        self.assertNotIn("HUNTER2", "".join(files.values()))
+
     def test_untrusted_text_is_escaped(self):
         escaped = gate.md("a|b\n<img src=x> [c](http://d) @someone `")
         for char in "|\n<>[]@`":
@@ -100,14 +109,20 @@ class Reports(unittest.TestCase):
                 "b/package-lock.json": "{}", "b/packages/c/package.json": '{"dependencies": {"x": "^1"}}',
                 "d/requirements.txt": "# note\nflask>=2\n", "e/requirements.txt": "flask==3.1.3 \\\n    --hash=sha256:1\n",
                 "f/pyproject.toml": '[project]\ndependencies = ["x"]', "g/package.json": '{"name": "none"}',
+                "h/composer.json": '{"require": {"php": ">=8", "a/b": "^1"}}', "i/composer.json": '{"require": {"php": ">=8"}}',
+                "j/Gemfile": 'source "x"\ngem "rack"\n', "k/Gemfile": 'gem "rack"\n', "k/Gemfile.lock": "",
+                "l/build.gradle": 'dependencies {\n  implementation "a:b:1.+"\n}\n', "m/build.gradle.kts": "plugins {}\n",
+                "n/App.csproj": '\ufeff<PackageReference Include="x" Version="1.*" />',
+                "o/App.csproj": '<PackageReference Include="x" />', "o/packages.lock.json": "{}",
                 "demo/package.json": '{"dependencies": {"x": "^1"}}',
             }
             for name, text in files.items():
                 path = pathlib.Path(folder, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
+                path.write_text(text, encoding="utf-8")
             self.assertEqual(gate.unlocked(pathlib.Path(folder), ["demo"]),
-                             ["a/package.json", "d/requirements.txt", "f/pyproject.toml"])
+                             ["a/package.json", "d/requirements.txt", "f/pyproject.toml", "h/composer.json",
+                              "j/Gemfile", "l/build.gradle", "n/App.csproj"])
 
     def test_bitbucket_payload(self):
         item = finding(status="blocking")

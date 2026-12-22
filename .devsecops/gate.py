@@ -91,10 +91,17 @@ def read_sarif(path: pathlib.Path, scanner: str) -> list[dict]:
     return findings
 
 
-def sanitize(path: pathlib.Path) -> None:
-    """Remove source snippets and author details: reports may be public."""
+def sanitize(path: pathlib.Path) -> list[str]:
+    """Remove source snippets and author details: reports may be public. Returns the scanner's warnings."""
+    warnings = []
     data = json.loads(path.read_text(encoding="utf-8"))
     for run in data.get("runs", []):
+        for invocation in run.get("invocations") or []:
+            for item in invocation.get("toolExecutionNotifications") or []:
+                # The first line names the file. The lines after it quote the source.
+                text = (item.get("message", {}).get("text", "").splitlines() or ["Unknown problem"])[0]
+                item["message"] = {"text": text}
+                warnings.append(text)
         for result in run.get("results") or []:
             result["partialFingerprints"] = {
                 key: value for key, value in result.get("partialFingerprints", {}).items() if key == "commitSha"
@@ -105,32 +112,57 @@ def sanitize(path: pathlib.Path) -> None:
                 for region in ("region", "contextRegion"):
                     location.get("physicalLocation", {}).get(region, {}).pop("snippet", None)
     path.write_text(json.dumps(data), encoding="utf-8")
+    return warnings
+
+
+# Where each package manager keeps exact versions. Trivy reads these files.
+LOCKS = {
+    "package.json": ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"),
+    "pyproject.toml": ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml", "requirements.txt"),
+    "composer.json": ("composer.lock",),
+    "Gemfile": ("Gemfile.lock",),
+    "build.gradle": ("gradle.lockfile",),
+    "build.gradle.kts": ("gradle.lockfile",),
+    ".csproj": ("packages.lock.json", "Directory.Packages.props"),
+}
+
+
+def has_dependencies(kind: str, text: str) -> bool:
+    if kind == "package.json":
+        return bool(json.loads(text).get("dependencies"))
+    if kind == "composer.json":  # "php" and "ext-json" are not packages, those have a slash.
+        return any("/" in name for name in json.loads(text).get("require", {}))
+    if kind == "pyproject.toml":
+        data = tomllib.loads(text)
+        return bool(data.get("project", {}).get("dependencies") or data.get("tool", {}).get("poetry"))
+    pattern = {
+        "Gemfile": r"^\s*gem\b",
+        ".csproj": r"<PackageReference\b",
+    }.get(kind, r"^\s*(implementation|api|compileOnly|runtimeOnly)\b")
+    return bool(re.search(pattern, text, re.M))
 
 
 def unlocked(tree: pathlib.Path, exclude: list[str]) -> list[str]:
     """Dependency files without exact versions. No scanner can check those, and it would not say so."""
-    node_locks = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock")
-    python_locks = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml", "requirements.txt")
     missing = []
     for path in sorted(tree.rglob("*")):
         name = path.relative_to(tree).as_posix()
-        if "node_modules/" in name or any(name.startswith(f"{item}/") for item in exclude) or not path.is_file():
+        kind = ".csproj" if path.suffix == ".csproj" else path.name
+        plain = re.fullmatch(r"requirements.*\.txt", path.name)
+        if not (plain or kind in LOCKS) or not path.is_file():
+            continue
+        if "node_modules/" in name or any(name.startswith(f"{item}/") for item in exclude):
             continue
         # A workspace keeps its lock file in a parent folder.
         folders = [folder for folder in path.parents if folder == tree or tree in folder.parents]
         try:
-            if path.name == "package.json":
-                data = json.loads(path.read_text(encoding="utf-8"))
-                bad = data.get("dependencies") and not any((f / lock).exists() for f in folders for lock in node_locks)
-            elif path.name == "pyproject.toml":
-                data = tomllib.loads(path.read_text(encoding="utf-8"))
-                wanted = data.get("project", {}).get("dependencies") or data.get("tool", {}).get("poetry")
-                bad = wanted and not any((f / lock).exists() for f in folders for lock in python_locks)
-            elif re.fullmatch(r"requirements.*\.txt", path.name):
-                lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+            text = path.read_text(encoding="utf-8-sig")
+            if plain:
+                lines = [line.strip() for line in text.splitlines()]
                 bad = any(re.match(r"[A-Za-z0-9]", line) and "==" not in line for line in lines)
             else:
-                continue
+                bad = has_dependencies(kind, text) and not any(
+                    (folder / lock).exists() for folder in folders for lock in LOCKS[kind])
         except (ValueError, AttributeError):
             bad = True
         if bad:
@@ -249,7 +281,10 @@ def evaluate(args) -> int:
         try:
             if status.read_text().split()[0] != "ok":
                 raise ValueError("the scanner failed, see its log")
-            sanitize(sarif)
+            warnings = sanitize(sarif)
+            if warnings:
+                notes.append(f"{scanner} could not read everything, {len(warnings)} "
+                             f"problem{'s' if len(warnings) != 1 else ''}: {'; '.join(warnings[:5])}")
             findings += read_sarif(sarif, scanner)
             if args.base and scanner == "trivy":
                 base += read_sarif(reports / "base" / "trivy.sarif", scanner)

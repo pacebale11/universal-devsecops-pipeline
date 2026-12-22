@@ -1,0 +1,8 @@
+{
+  "name": "vulnerable-frontend",
+  "private": true,
+  "dependencies": {
+    "dompurify": "3.0.0",
+    "react": "18.2.0"
+  }
+}

@@ -1,8 +1,8 @@
 ## Security gate: PASSED
 
-`fast` scan, 9 seconds. Compared with `5c0823715712`: code findings that were already there do not block.
+`fast` scan, 10 seconds. Compared with `7b501090fd8b`: code findings that were already there do not block.
 
-Time per step, in seconds and mostly in parallel: sast 9, secrets 1, trivy 2, trivy_db 1.
+Time per step, in seconds and mostly in parallel: sast 10, secrets 1, trivy 2, trivy_db 2.
 
 | Check | Blocking | Reported only | Already there | Accepted |
 |---|---|---|---|---|
