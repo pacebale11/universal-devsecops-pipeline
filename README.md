@@ -10,11 +10,10 @@ Only a thin pipeline file differs.
 
 ```mermaid
 flowchart TB
-    push["Push to a pull request"] --> quick["<b>quick-checks</b><br/>feedback in under a minute"]
+    push["Push to a pull request"] -- "changed code only" --> quick["<b>quick-checks</b><br/>first feedback"]
     push --> scans
 
     subgraph scans["Full scan, all in parallel"]
-        direction LR
         secrets["Secrets<br/>Gitleaks"]
         code["Code<br/>Semgrep"]
         deps["Dependencies and<br/>infrastructure<br/>Trivy"]
@@ -22,11 +21,10 @@ flowchart TB
     end
 
     scans --> gate{"<b>security-gate</b><br/>required to merge"}
-    gate -- "serious finding,<br/>or a scan crashed" --> blocked["Merge blocked"]
-    blocked -- "fix and push again" --> push
+    gate -- "serious finding,<br/>or a scan crashed" --> blocked["Merge blocked<br/>until it is fixed"]
     gate -- clean --> main["Merge to main"]
     main --> after["Rescan, then optionally<br/>publish and sign the image"]
-    night["Every night"] --> known["Rescan for newly<br/>disclosed vulnerabilities"]
+    main --> night["Every night: rescan for newly<br/>disclosed vulnerabilities"]
 
     classDef bad fill:#cf222e,stroke:#a40e26,color:#ffffff
     classDef good fill:#1a7f37,stroke:#116329,color:#ffffff
