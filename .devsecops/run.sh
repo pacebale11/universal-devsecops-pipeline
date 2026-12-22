@@ -24,6 +24,20 @@ gate=(python3 "$here/gate.py")
 
 policy() { "${gate[@]}" policy "$1"; }
 
+export_tree() { # commit, directory
+  # Read through an empty repository that borrows the objects. Its own attributes win over a .gitattributes
+  # in the scanned code, which could otherwise leave files out or change how they are encoded.
+  local git_dir="$reports/tmp/git"
+  if [[ ! -d "$git_dir" ]]; then
+    git init --quiet --bare --object-format="$(git rev-parse --show-object-format)" "$git_dir"
+    git rev-parse --path-format=absolute --git-path objects > "$git_dir/objects/info/alternates"
+    mkdir -p "$git_dir/info"
+    echo '* -export-ignore -export-subst -text -ident -filter !eol !working-tree-encoding' > "$git_dir/info/attributes"
+  fi
+  mkdir -p "$2"
+  git --git-dir="$git_dir" archive "$(git rev-parse "$1^{commit}")" | tar -x -C "$2"
+}
+
 # ---------------------------------------------------------------- scanners
 # Each task installs its own tool, so no scanner waits for another one's download.
 task_secrets() {
@@ -32,12 +46,17 @@ task_secrets() {
   # exceptions.toml is the only way to accept a finding, and it expires.
   local common=(--config "$reports/tmp/gitleaks.toml" --redact=100 --no-banner --log-level warn --exit-code 0
     --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null --report-format sarif)
+  # Pointing at the .git folder keeps a .gitleaksignore in the scanned code from being read.
+  local git_dir; git_dir="$(git rev-parse --absolute-git-dir)"
+  # --remerge-diff shows what somebody typed into a merge commit. Git leaves that out by default.
   if [[ -n "$BASE_SHA" ]]; then
     # Every commit of the change, so a secret added and then removed is still caught.
-    gitleaks git . "${common[@]}" --log-opts="$BASE_SHA..HEAD" --report-path "$reports/sarif/secrets.sarif"
+    # --text, because a .gitattributes can declare any file binary to keep it out of the diff.
+    gitleaks git "$git_dir" "${common[@]}" --log-opts="--text --remerge-diff $BASE_SHA..HEAD" --report-path "$reports/sarif/secrets.sarif"
   elif [[ "$mode" == nightly ]]; then
-    gitleaks git . "${common[@]}" --report-path "$reports/sarif/secrets.sarif"
+    gitleaks git "$git_dir" "${common[@]}" --log-opts="--remerge-diff --full-history --all" --report-path "$reports/sarif/secrets.sarif"
   else
+    rm -f "$reports/tmp/tree/.gitleaksignore"
     (cd "$reports/tmp/tree" && gitleaks dir . "${common[@]}" --report-path "$reports/sarif/secrets.sarif")
   fi
 }
@@ -73,8 +92,7 @@ task_trivy() {
   # so that findings which were already there do not block the change.
   local base_tree="$reports/tmp/base" pid=""
   if [[ -n "$BASE_SHA" ]]; then
-    mkdir -p "$base_tree"
-    git archive "$BASE_SHA" | tar -x -C "$base_tree"
+    export_tree "$BASE_SHA" "$base_tree"
     trivy_fs "$base_tree" "$reports/base/trivy.sarif" "$reports/tmp/trivy-base.log" & pid=$!
   fi
   trivy_fs "$reports/tmp/tree" "$reports/sarif/trivy.sarif" "$reports/tmp/trivy.log"
@@ -122,7 +140,7 @@ started=$SECONDS
 rm -rf "${root:?}/devsecops-reports"
 mkdir -p "$reports"/{sarif,base,status,logs,tmp/tree}
 echo '*' > "$reports/.gitignore" # Keeps the reports out of commits and out of the scans.
-git archive HEAD | tar -x -C "$reports/tmp/tree"
+export_tree HEAD "$reports/tmp/tree"
 "${gate[@]}" gitleaks-config > "$reports/tmp/gitleaks.toml"
 if [[ -n "$BASE_SHA" ]]; then
   git diff --name-only "$BASE_SHA" HEAD -- .devsecops .github .gitlab-ci.yml bitbucket-pipelines.yml CODEOWNERS \

@@ -22,7 +22,14 @@ mkdir app
 cp -R "$repo/demo/vulnerable-app/." app/
 echo 'severity: [UNKNOWN]' > trivy.yaml # An attempt to switch Trivy off. It must have no effect.
 echo '*' > .semgrepignore # The same for Semgrep.
+echo '* binary export-ignore' > .gitattributes # Hides files from Gitleaks and Trivy.
+echo 'app/config.py:generic-api-key:2' > .gitleaksignore
 git add -A && git commit --quiet -m "Add the vulnerable app"
+# A second made-up secret that only appears in a merge commit.
+git checkout --quiet -b side start && git commit --quiet --allow-empty -m "Side"
+git checkout --quiet main && git merge --quiet --no-commit --no-ff side
+tr 'a-y' 'b-z' < app/config.py | sed 's/^.*=/PAYMENT_API_KEY =/' > app/merged.py
+git add -A && git commit --quiet -m "Merge the side branch"
 git tag vulnerable
 if BASE_SHA=start .devsecops/run.sh fast > /dev/null; then
   echo "FAIL: the vulnerable app was not blocked" >&2; exit 1
@@ -37,6 +44,9 @@ hit = {f["category"] for f in data["findings"] if f["status"] == "blocking"}
 missing = {"secrets", "sast", "dependencies", "iac"} - hit
 if missing:
     raise SystemExit(f"FAIL: nothing blocked by: {', '.join(sorted(missing))}")
+secrets = {f["path"] for f in data["findings"] if f["status"] == "blocking" and f["category"] == "secrets"}
+if missing := {"app/config.py", "app/merged.py"} - secrets:
+    raise SystemExit(f"FAIL: secret not caught in: {', '.join(sorted(missing))}")
 # Folder, and the local rules that have to block there. A vulnerable dependency has to block too.
 languages = {
     "Python": ("", ["python-sql-injection", "python-command-injection", "python-flask-debug"]),
