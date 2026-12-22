@@ -1,2 +1,2 @@
 # Semgrep 1.188.0 asks for mcp 1.29.0, which has known vulnerabilities (CVE-2026-59951). This is the fixed release.
-mcp==2.3.0
+mcp==1.30.0
