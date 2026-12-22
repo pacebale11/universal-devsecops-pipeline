@@ -20,5 +20,5 @@ if (isset($_GET['host'])) {
         exit(json_encode(['error' => 'host must be an IP address']));
     }
     $socket = @fsockopen($host, 443, $code, $message, 1.0);
-    echo json_encode(['reachable' => $socket !== false]);
+    http_response_code($socket === false ? 503 : 204);
 }
