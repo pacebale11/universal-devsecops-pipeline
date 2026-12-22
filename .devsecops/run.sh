@@ -46,7 +46,10 @@ task_sast() {
   "$here/install.sh" semgrep
   local pack path packs key=scan.semgrep_full
   local args=(scan --metrics=off --disable-nosem --quiet --sarif --output "$reports/sarif/sast.sarif"
-    --config "$here/rules")
+    --config "$here/rules"
+    # A .semgrepignore in the scanned code could hide findings. Semgrep reads this name instead, which nobody
+    # can guess, and falls back to its own defaults. Folders to skip belong in policy.toml.
+    --x-semgrepignore-filename ".semgrepignore-$RANDOM$RANDOM$RANDOM")
   if [[ "${SEMGREP_LOCAL_RULES_ONLY:-false}" != true ]]; then
     [[ "$mode" != fast ]] || key=scan.semgrep_fast
     packs="$(policy "$key")"

@@ -13,6 +13,7 @@
 | The published image differs from the scanned one | The exact archive that was scanned is pushed. It is not built again. |
 | A finding is silenced quietly | Inline ignores for secrets and code are off. Exceptions need a reason, an owner and an expiry date. |
 | A pull request brings its own Trivy configuration | Trivy only reads [trivy.yaml](../.devsecops/trivy.yaml) from the pipeline's own folder. |
+| A pull request hides code from Semgrep with a `.semgrepignore` | The file has no effect. Folders to skip are set in [policy.toml](../.devsecops/policy.toml). |
 | Java packages are skipped because Maven Central refuses requests | A second server has the same packages. If none of them answers, the merge is blocked. |
 | A scanner crashes and looks clean | A missing, broken or failed report blocks the merge. |
 | The report leaks something | Secret values are redacted, and source snippets and commit authors are removed. |
