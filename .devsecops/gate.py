@@ -91,11 +91,13 @@ def read_sarif(path: pathlib.Path, scanner: str) -> list[dict]:
     return findings
 
 
-def sanitize(path: pathlib.Path) -> list[str]:
+def sanitize(path: pathlib.Path, scanner: str) -> list[str]:
     """Remove source snippets and author details: reports may be public. Returns the scanner's warnings."""
     warnings = []
     data = json.loads(path.read_text(encoding="utf-8"))
     for run in data.get("runs", []):
+        # GitHub refuses two results from one tool, here Trivy, unless their categories differ.
+        run["automationDetails"] = {"id": f"devsecops/{scanner}/"}
         for invocation in run.get("invocations") or []:
             for item in invocation.get("toolExecutionNotifications") or []:
                 # The first line names the file. The lines after it quote the source.
@@ -281,7 +283,7 @@ def evaluate(args) -> int:
         try:
             if status.read_text().split()[0] != "ok":
                 raise ValueError("the scanner failed, see its log")
-            warnings = sanitize(sarif)
+            warnings = sanitize(sarif, scanner)
             if warnings:
                 notes.append(f"{scanner} could not read everything, {len(warnings)} "
                              f"problem{'s' if len(warnings) != 1 else ''}: {'; '.join(warnings[:5])}")

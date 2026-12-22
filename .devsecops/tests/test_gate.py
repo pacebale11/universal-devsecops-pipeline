@@ -72,7 +72,9 @@ class Reports(unittest.TestCase):
             {"ruleId": "r", "level": "error", "message": {"text": "m"}} | result] if result else []}]})
 
     def test_clean_scan_passes(self):
-        self.assertEqual(self.run_gate(self.sarif())[0], 0)
+        code, files = self.run_gate(self.sarif())
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(files["sarif/sast.sarif"])["runs"][0]["automationDetails"]["id"], "devsecops/sast/")
 
     def test_fails_closed(self):
         clean = self.sarif()
