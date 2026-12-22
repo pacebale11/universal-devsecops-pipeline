@@ -93,6 +93,22 @@ class Reports(unittest.TestCase):
             self.assertNotIn(char, escaped)
         self.assertEqual(gate.workflow_escape("a\n::error::x"), "a%0A::error::x")
 
+    def test_dependencies_without_exact_versions_are_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            files = {
+                "a/package.json": '{"dependencies": {"x": "^1"}}', "b/package.json": '{"dependencies": {"x": "^1"}}',
+                "b/package-lock.json": "{}", "b/packages/c/package.json": '{"dependencies": {"x": "^1"}}',
+                "d/requirements.txt": "# note\nflask>=2\n", "e/requirements.txt": "flask==3.1.3 \\\n    --hash=sha256:1\n",
+                "f/pyproject.toml": '[project]\ndependencies = ["x"]', "g/package.json": '{"name": "none"}',
+                "demo/package.json": '{"dependencies": {"x": "^1"}}',
+            }
+            for name, text in files.items():
+                path = pathlib.Path(folder, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            self.assertEqual(gate.unlocked(pathlib.Path(folder), ["demo"]),
+                             ["a/package.json", "d/requirements.txt", "f/pyproject.toml"])
+
     def test_bitbucket_payload(self):
         item = finding(status="blocking")
         report, notes = bitbucket_report.payloads(

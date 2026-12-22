@@ -32,6 +32,20 @@ flowchart LR
 
 Everything below the threshold is reported without blocking. Thresholds are in [policy.toml](.devsecops/policy.toml).
 
+## Languages
+
+Go, Python and Node are proven: [demo/prove.sh](demo/prove.sh) requires a blocked code flaw and a blocked dependency for each.
+
+| Language | Code flaws | Vulnerable dependencies are read from |
+|---|---|---|
+| Go | Local rules and Semgrep registry | `go.mod` |
+| Python | Local rules and Semgrep registry | `requirements.txt` with exact versions, `uv.lock`, `poetry.lock`, `Pipfile.lock` |
+| Node (JavaScript, TypeScript) | Local rules and Semgrep registry | `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` |
+
+**Commit your lock file.** Without exact versions there is nothing to compare with known vulnerabilities. The report then names the file as "NOT checked". Development-only Node packages are not scanned.
+
+Semgrep and Trivy support more languages, but those are not tested here.
+
 ## Fast and secure
 
 - **All scanners run in parallel in one job.** For the demo app on GitHub's hosted runners, the quick checks take about 45 seconds and the full scan, including the image build, about a minute.

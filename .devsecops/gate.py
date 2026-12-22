@@ -107,6 +107,37 @@ def sanitize(path: pathlib.Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def unlocked(tree: pathlib.Path, exclude: list[str]) -> list[str]:
+    """Dependency files without exact versions. No scanner can check those, and it would not say so."""
+    node_locks = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock")
+    python_locks = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml", "requirements.txt")
+    missing = []
+    for path in sorted(tree.rglob("*")):
+        name = path.relative_to(tree).as_posix()
+        if "node_modules/" in name or any(name.startswith(f"{item}/") for item in exclude) or not path.is_file():
+            continue
+        # A workspace keeps its lock file in a parent folder.
+        folders = [folder for folder in path.parents if folder == tree or tree in folder.parents]
+        try:
+            if path.name == "package.json":
+                data = json.loads(path.read_text(encoding="utf-8"))
+                bad = data.get("dependencies") and not any((f / lock).exists() for f in folders for lock in node_locks)
+            elif path.name == "pyproject.toml":
+                data = tomllib.loads(path.read_text(encoding="utf-8"))
+                wanted = data.get("project", {}).get("dependencies") or data.get("tool", {}).get("poetry")
+                bad = wanted and not any((f / lock).exists() for f in folders for lock in python_locks)
+            elif re.fullmatch(r"requirements.*\.txt", path.name):
+                lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+                bad = any(re.match(r"[A-Za-z0-9]", line) and "==" not in line for line in lines)
+            else:
+                continue
+        except (ValueError, AttributeError):
+            bad = True
+        if bad:
+            missing.append(name)
+    return missing
+
+
 # ----------------------------------------------------------------- deciding
 def identity(finding: dict) -> tuple:
     # No line number: moving old code around must not make it "new".
@@ -231,6 +262,10 @@ def evaluate(args) -> int:
     changes = reports / "tmp" / "policy-changes.txt"
     if changes.exists() and (names := changes.read_text().splitlines()):
         notes.append(f"This change edits the pipeline or its policy, review it carefully: {', '.join(names[:10])}")
+
+    if "trivy" in args.expect.split(",") and (names := unlocked(reports / "tmp" / "tree", policy["scan"]["exclude"])):
+        notes.append("Dependencies NOT checked, because there is no lock file or exact version: "
+                     f"{', '.join(names[:10])}")
 
     mark_existing(findings, base)
     decide(findings, policy, exceptions)

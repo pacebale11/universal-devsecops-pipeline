@@ -35,6 +35,12 @@ hit = {f["category"] for f in data["findings"] if f["status"] == "blocking"}
 missing = {"secrets", "sast", "dependencies", "iac"} - hit
 if missing:
     raise SystemExit(f"FAIL: nothing blocked by: {', '.join(sorted(missing))}")
+for language, prefix, suffix in (("Python", "app/", ".py"), ("Node", "app/node/", ".js"), ("Go", "app/go/", ".go")):
+    paths = {(f["category"], f["path"].endswith(suffix)) for f in data["findings"] if f["status"] == "blocking"
+             and f["path"].startswith(prefix) and (language != "Python" or f["path"].count("/") == 1)}
+    if ("sast", True) not in paths or "dependencies" not in {category for category, _ in paths}:
+        raise SystemExit(f"FAIL: {language} needs a blocked code flaw and a blocked dependency, got {paths}")
+    print(f"OK: {language} code flaws and vulnerable dependencies are blocked")
 leaked = open("app/config.py").read().split('"')[1]
 import pathlib
 for path in pathlib.Path("devsecops-reports").rglob("*"):
